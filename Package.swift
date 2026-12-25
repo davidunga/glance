@@ -5,7 +5,9 @@ let package = Package(
     name: "glance",
     platforms: [.macOS(.v13)],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-markdown.git", branch: "main"),
+        // A reviewed revision, not a branch, so a build can't change by itself.
+        .package(url: "https://github.com/apple/swift-markdown.git",
+                 revision: "55d66d9a9e8d4fd3f48d111b0d437e82fe451903"),
     ],
     targets: [
         .executableTarget(
@@ -18,6 +20,10 @@ let package = Package(
             exclude: [
                 "Resources",
             ]
+        ),
+        .testTarget(
+            name: "ViewerTests",
+            dependencies: ["glance"]
         ),
     ]
 )

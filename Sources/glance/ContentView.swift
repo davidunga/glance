@@ -3,9 +3,8 @@ import UniformTypeIdentifiers
 import AppKit
 
 struct ContentView: View {
-    let fontSize: Double
-    let fontFamily: FontFamily
-    let pageWidth: PageWidth
+    let style: PageStyle
+    @ObservedObject var config: ConfigStore
     /// `nil` means the user picked the "System" theme. Forwarded to the
     /// WebView so it can drop its explicit `appearance` and inherit from the
     /// window — that way OS / window appearance changes propagate live.
@@ -23,20 +22,34 @@ struct ContentView: View {
     @State private var didInitializeOnce = false
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            WebView(html: document.html,
-                    baseURL: document.baseURL,
-                    fileURL: document.currentURL,
-                    fontSize: fontSize,
-                    fontFamily: fontFamily,
-                    pageWidth: pageWidth,
-                    themeOverride: themeOverride,
-                    findController: find)
-                .frame(minWidth: 640, minHeight: 480)
+        VStack(spacing: 0) {
+            if let problem = config.problem {
+                NoticeBar(text: problem.message) {
+                    Button("Reveal") { config.revealInFinder() }
+                    Button("Retry") { config.retry() }
+                }
+            }
+            if let notice = document.notice {
+                NoticeBar(text: notice.text) {
+                    Button("Retry") { document.retry() }
+                    // The stale notice stays for as long as it is true.
+                    if !document.isStale {
+                        Button("Dismiss") { document.dismissNotice() }
+                    }
+                }
+            }
+            ZStack(alignment: .topTrailing) {
+                WebView(page: document.page,
+                        document: document,
+                        style: style,
+                        themeOverride: themeOverride,
+                        findController: find)
+                    .frame(minWidth: 640, minHeight: 480)
 
-            if find.isVisible {
-                FindBar(controller: find)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                if find.isVisible {
+                    FindBar(controller: find)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
         }
         .animation(.easeOut(duration: 0.12), value: find.isVisible)
@@ -64,21 +77,27 @@ struct ContentView: View {
             drainQueuedURLs()
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                if let url = url {
-                    DispatchQueue.main.async {
-                        let canonical = url.standardizedFileURL
-                        // Drop happened on this window deliberately — keep it
-                        // around even if the file is already shown elsewhere.
-                        if !WindowManager.shared.focusExistingWindow(for: canonical) {
-                            document.load(canonical)
-                        }
-                    }
+            guard !providers.isEmpty else { return false }
+            var dropped = [URL?](repeating: nil, count: providers.count)
+            let group = DispatchGroup()
+            for (i, provider) in providers.enumerated() {
+                group.enter()
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    DispatchQueue.main.async { dropped[i] = url; group.leave() }
                 }
             }
+            group.notify(queue: .main) { open(dropped: dropped.compactMap { $0 }) }
             return true
         }
+    }
+
+    /// The first file goes in the window it was dropped on, unless it is open
+    /// already; the rest are opened like any others.
+    private func open(dropped urls: [URL]) {
+        guard let first = urls.first?.standardizedFileURL else { return }
+        if !WindowManager.shared.focusExistingWindow(for: first) { document.load(first) }
+        let rest = Array(urls.dropFirst())
+        if !rest.isEmpty { (NSApp.delegate as? AppDelegate)?.open(urls: rest) }
     }
 
     /// Files have been queued. An empty window takes exactly one of them;
@@ -112,6 +131,29 @@ struct ContentView: View {
         guard document.canClaimFile, let url = AppDelegate.popUnassignedURL() else { return }
         document.claim(url)
         DispatchQueue.main.async { document.load(url) }
+    }
+}
+
+// MARK: - Notices
+
+/// A strip above the document for something the user should know about.
+private struct NoticeBar<Buttons: View>: View {
+    let text: String
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle")
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 12)
+            buttons
+        }
+        .font(.callout)
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 

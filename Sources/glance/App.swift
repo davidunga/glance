@@ -43,12 +43,12 @@ enum PageWidth: String, CaseIterable, Identifiable, Codable {
     }
 
     /// Accepts the pre-1.0.20 spellings so an existing config.json keeps
-    /// working — an unknown value here would fail the whole decode and reset
-    /// every other setting with it.
-    init(from decoder: Decoder) throws {
-        switch try decoder.singleValueContainer().decode(String.self) {
-        case "wide", "full": self = .wide
-        default:             self = .narrow
+    /// working.
+    init?(stored: String) {
+        switch stored {
+        case "wide", "full":       self = .wide
+        case "narrow", "centered": self = .narrow
+        default:                   return nil
         }
     }
 }
@@ -56,7 +56,7 @@ enum PageWidth: String, CaseIterable, Identifiable, Codable {
 extension Notification.Name {
     /// Posted by `AppDelegate.application(_:open:)` when one or more file
     /// URLs arrive while the app is already running. Listening views drain
-    /// `AppDelegate.pendingURLs` and spawn new document windows accordingly.
+    /// `AppDelegate.queue` and spawn new document windows accordingly.
     static let glanceURLsQueued = Notification.Name("glance.urlsQueued")
 }
 
@@ -101,12 +101,12 @@ enum WindowOpener {
 ///   - one window per queued URL, and
 ///   - exactly one empty window when Glance is launched with nothing to show.
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// FIFO queue of file URLs waiting to be absorbed by a document window.
+    /// File URLs waiting to be absorbed by a document window.
     /// Populated by `applicationWillFinishLaunching` (CLI args) and
     /// `application(_:open:)` (Finder / Apple Events). Drained by
     /// `ContentView.onAppear` and the `.glanceURLsQueued` notification
     /// handler. Main-queue-only — no locking needed.
-    static var pendingURLs: [URL] = []
+    static var queue = OpenQueue()
 
     /// How many windows we've asked for so far this launch. Lets
     /// `applicationDidFinishLaunching` tell "nothing to show, put up an empty
@@ -120,21 +120,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the app a spurious blank window.
     static var windowsAppeared = 0
 
-    /// Files that already have a window on the way. Only a freshly created
-    /// window claims these, which is what keeps a burst of opens from
-    /// double-counting: once a file is assigned it leaves `pendingURLs`, so
-    /// the next open can't ask for a second window for it.
-    private static var assignedURLs: [URL] = []
-
     /// Route incoming file URLs to windows. Files already on screen just get
     /// focus; the rest are offered to any window that is currently empty; and
     /// whatever is still unclaimed gets a window of its own.
     func open(urls: [URL]) {
-        let fresh = urls
-            .map { $0.standardizedFileURL }
-            .filter { !WindowManager.shared.focusExistingWindow(for: $0) }
-        guard !fresh.isEmpty else { return }
-        AppDelegate.pendingURLs.append(contentsOf: fresh)
+        let added = AppDelegate.queue.enqueue(urls) { WindowManager.shared.focusExistingWindow(for: $0) }
+        guard added > 0 else { return }
 
         // Still launching? Give every file its own new window and don't offer
         // it to what's already on screen. The window AppKit puts up at launch
@@ -185,11 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Give every still-unclaimed file a window of its own.
     func openWindowsForUnclaimedFiles() {
-        let unclaimed = AppDelegate.pendingURLs
-        guard !unclaimed.isEmpty else { return }
-        AppDelegate.pendingURLs.removeAll()
-        AppDelegate.assignedURLs.append(contentsOf: unclaimed)
-        requestWindows(unclaimed.count)
+        requestWindows(AppDelegate.queue.assignPending())
     }
 
     func requestWindows(_ count: Int) {
@@ -211,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// reopen that races a document open can't add a stray blank window.
     func applicationShouldHandleReopen(_ sender: NSApplication,
                                        hasVisibleWindows flag: Bool) -> Bool {
-        if !flag, WindowManager.shared.windowCount == 0, AppDelegate.pendingURLs.isEmpty {
+        if !flag, WindowManager.shared.windowCount == 0, AppDelegate.queue.pending.isEmpty {
             requestWindows(1)
         }
         return false
@@ -225,14 +212,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard !arg.hasPrefix("-") else { continue }
             let url = URL(fileURLWithPath: arg)
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            AppDelegate.pendingURLs.append(url.standardizedFileURL)
+            AppDelegate.queue.enqueue([url]) { _ in false }
             launchedWithFiles = true
         }
     }
 
     /// Cold-launch file open. Fires (via AppKit's default kAEOpenDocuments
     /// handler) BEFORE `applicationDidFinishLaunching`. The URL lands in
-    /// `pendingURLs`, where the first window's `onAppear` picks it up; a
+    /// `queue`, where the first window's `onAppear` picks it up; a
     /// window that finds nothing there simply stays empty.
     func application(_ application: NSApplication, open urls: [URL]) {
         open(urls: urls)
@@ -253,10 +240,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.hasFinishedLaunching = true
         // Hand any file that arrived during launch its window.
         scheduleAssignment()
-        for delay in [1.0, 3.0, 6.0] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            }
-        }
 
         // Cold-launch Apple Events land around now — sometimes just after this
         // callback returns. Wait a beat before concluding there is nothing to
@@ -303,16 +286,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// For a window that was just created: takes the file it was opened for,
     /// or failing that any file still waiting (cold-launch CLI arguments land
     /// there, with no window opened specifically for them).
-    static func popURLForNewWindow() -> URL? {
-        assignedURLs.isEmpty ? popUnassignedURL() : assignedURLs.removeFirst()
-    }
+    static func popURLForNewWindow() -> URL? { queue.popForNewWindow() }
 
     /// For a window that already exists and is sitting empty. Deliberately
-    /// blind to `assignedURLs`: those files have a window of their own on the
-    /// way, and stealing one would leave that window blank.
-    static func popUnassignedURL() -> URL? {
-        pendingURLs.isEmpty ? nil : pendingURLs.removeFirst()
-    }
+    /// blind to files that have a window of their own on the way: stealing
+    /// one would leave that window blank.
+    static func popUnassignedURL() -> URL? { queue.popPending() }
 }
 
 @main
@@ -321,15 +300,11 @@ struct GlanceApp: App {
     @Environment(\.openWindow) private var openWindow
 
     init() {
-        // CLI mode: `glance --render file.md` prints rendered HTML and exits.
-        let args = CommandLine.arguments
-        if args.count >= 3, args[1] == "--render" {
-            guard let text = try? String(contentsOfFile: args[2], encoding: .utf8) else {
-                FileHandle.standardError.write(Data("error: cannot read \(args[2])\n".utf8))
-                exit(1)
-            }
-            print(MarkdownRenderer.render(text))
-            exit(0)
+        if let result = CLI.handle(CommandLine.arguments,
+                                   stdin: { FileHandle.standardInput.readDataToEndOfFile() }) {
+            FileHandle.standardOutput.write(Data(result.out.utf8))
+            FileHandle.standardError.write(Data(result.err.utf8))
+            exit(result.status)
         }
 
         // Each document gets its own standalone window — no tab merging.
@@ -344,9 +319,10 @@ struct GlanceApp: App {
         // `for: UUID.self` lets `openWindow(value:)` spin up fresh,
         // fully-independent window instances — one document per window.
         WindowGroup(for: UUID.self) { _ in
-            ContentView(fontSize: config.fontSize,
-                        fontFamily: config.fontFamily,
-                        pageWidth: config.pageWidth,
+            ContentView(style: PageStyle(fontSize: config.fontSize,
+                                         fontFamily: config.fontFamily,
+                                         pageWidth: config.pageWidth),
+                        config: config,
                         themeOverride: config.theme.colorScheme)
                 .preferredColorScheme(config.theme.colorScheme)
         }
@@ -362,6 +338,14 @@ enum FontSize {
     static let min: Double = 10
     static let max: Double = 32
     static let step: Double = 1
+
+    static func valid(_ size: Double) -> Double? {
+        size.isFinite && size >= min && size <= max ? size : nil
+    }
+
+    static func clamped(_ size: Double) -> Double {
+        size.isFinite ? Swift.min(Swift.max(size, min), max) : `default`
+    }
 }
 
 enum FontFamily: String, CaseIterable, Identifiable, Codable {
@@ -399,8 +383,11 @@ struct GlanceCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .appInfo) {
             // Sits right below "About Glance" in the application menu.
-            Button("Check for Updates…") { Updater.checkForUpdates() }
+            Button("View Releases…") {
+                NSWorkspace.shared.open(URL(string: "https://github.com/davidunga/glance/releases")!)
+            }
             Button("Reveal Config…") { config.revealInFinder() }
+            Button("Forget Allowed Folders") { FolderAccess.shared.revokeAll() }
         }
         CommandGroup(replacing: .newItem) {
             // CMD+N opens an empty window; CMD+O picks a file and shows it in
@@ -497,20 +484,17 @@ struct GlanceCommands: Commands {
 /// Opening a file that's already displayed focuses the existing window
 /// instead of spawning a duplicate.
 ///
-/// Tracks two maps:
-///   - `windowToDoc`: which document lives in which window (populated by
-///     `ContentView.WindowAccessor` via `register`).
-///   - `urlToDoc`: which document currently displays which URL (populated by
-///     `MarkdownDocument.load` via `updateURL`).
-///
-/// Entries are cleaned up on `willCloseNotification`.
+/// `windowToDoc` records which document lives in which window (populated by
+/// `ContentView.WindowAccessor` via `register`, cleaned up on
+/// `willCloseNotification`). Which file a document shows is always asked of
+/// the document itself, so the two can't disagree.
 final class WindowManager: ObservableObject {
 
     static let shared = WindowManager()
 
     private var registered  = Set<ObjectIdentifier>()
-    // Canonical file URL → document currently showing that URL.
-    private var urlToDoc    = [URL: MarkdownDocument]()
+    /// Every document that has taken a file, in a window yet or not.
+    private let documents   = NSHashTable<MarkdownDocument>.weakObjects()
     // Window identity → document living in that window.
     private var windowToDoc = [ObjectIdentifier: MarkdownDocument]()
 
@@ -532,6 +516,7 @@ final class WindowManager: ObservableObject {
     func register(window: NSWindow, document: MarkdownDocument) {
         let id = ObjectIdentifier(window)
         windowToDoc[id] = document
+        if window.isVisible { document.resumeIfNeeded() }
         // Outside the one-time block: this runs on every SwiftUI update, which
         // is what keeps the icon right when a window's file changes.
         applyTitleIcon(to: window, url: document.currentURL)
@@ -546,22 +531,19 @@ final class WindowManager: ObservableObject {
         window.isRestorable = false
     }
 
-    /// Update the URL↔document mapping when a document loads a new file (or
-    /// clears its content). Call this from MarkdownDocument.load(_:).
-    func updateURL(_ url: URL?, for document: MarkdownDocument) {
+    /// A document has taken a file, though it may not have loaded yet.
+    func track(_ document: MarkdownDocument) { documents.add(document) }
+
+    /// Call after a document has finished switching to a file.
+    func documentChanged(_ document: MarkdownDocument) {
         // Keep the title-bar proxy icon in step with the file on show.
         if let window = window(for: document) {
-            applyTitleIcon(to: window, url: url)
-        }
-        // Drop any stale entry for this document first.
-        urlToDoc = urlToDoc.filter { $0.value !== document }
-        if let url {
-            urlToDoc[url.standardizedFileURL] = document
+            applyTitleIcon(to: window, url: document.currentURL)
         }
         // A document just landed. If we're still launching, any window still
         // empty is surplus — close it now rather than letting it sit on screen
         // as a blank flash until the launch settles.
-        guard url != nil, AppDelegate.isLaunching else { return }
+        guard AppDelegate.isLaunching else { return }
         scheduleLaunchSweep()
     }
 
@@ -584,14 +566,14 @@ final class WindowManager: ObservableObject {
     /// on screen; anything empty at that point is a leftover of AppKit and
     /// SwiftUI disagreeing about which window the document belongs in.
     func closeEmptyWindowsAfterLaunch() {
-        guard windowToDoc.values.contains(where: { !$0.isEmpty }) else { return }
+        guard windowToDoc.values.contains(where: { !$0.isSurplus }) else { return }
         // Walk every window on screen, not just the registry: AppKit's
         // discarded launch window drops out of the registry when it closes and
         // then comes back visible, so the registry alone can't see it.
         for window in NSApp.windows where window.isVisible {
             guard Self.isDocumentWindow(window) else { continue }
             let doc = windowToDoc[ObjectIdentifier(window)]
-            guard doc?.isEmpty ?? true else { continue }
+            guard doc?.isSurplus ?? true else { continue }
             window.close()
         }
     }
@@ -608,14 +590,15 @@ final class WindowManager: ObservableObject {
         return false
     }
 
-    /// If `url` is already open in a window, bring that window to front and
-    /// return `true`. Returns `false` when no matching window exists.
+    /// If a window already shows `url`, or is about to, bring it to front and
+    /// return `true`. Returns `false` when there is none.
     @discardableResult
     func focusExistingWindow(for url: URL) -> Bool {
-        let canonical = url.standardizedFileURL
-        guard let doc = urlToDoc[canonical] else { return false }
-        guard let win = window(for: doc) else { return false }
-        win.makeKeyAndOrderFront(nil)
+        let wanted = OpenQueue.identity(url)
+        guard let doc = documents.allObjects.first(where: {
+            !$0.isDetached && $0.claimedURL.map(OpenQueue.identity) == wanted
+        }) else { return false }
+        window(for: doc)?.makeKeyAndOrderFront(nil)
         return true
     }
 
@@ -650,7 +633,6 @@ final class WindowManager: ObservableObject {
         let id = ObjectIdentifier(window)
         if let doc = windowToDoc.removeValue(forKey: id) {
             doc.detach()
-            urlToDoc = urlToDoc.filter { $0.value !== doc }
         }
         registered.remove(id)
 
@@ -660,210 +642,12 @@ final class WindowManager: ObservableObject {
         let hasVisible = NSApp.windows.contains { $0.isVisible }
         guard !hasVisible else { return }
         let placeholders = windowToDoc.compactMap { (wid, doc) -> NSWindow? in
-            guard doc.currentURL == nil, doc.html.isEmpty else { return nil }
+            guard doc.isSurplus else { return nil }
             return NSApp.windows.first { ObjectIdentifier($0) == wid }
         }
         guard !placeholders.isEmpty else { return }
         isClosingPlaceholders = true
         placeholders.forEach { $0.close() }
         isClosingPlaceholders = false
-    }
-}
-
-// MARK: - Document
-
-final class MarkdownDocument: ObservableObject {
-    @Published var html: String
-    /// What the title bar shows: the path, plus a marker when this window is
-    /// showing raw source rather than the rendered document.
-    @Published var title: String = "Glance"
-    /// The path part of the title, without the raw marker.
-    private var baseTitle = "Glance"
-    /// Directory containing the loaded markdown file. Used as the WKWebView
-    /// baseURL so relative links (`./other.md`, `images/foo.png`, …) resolve
-    /// against the file's location instead of the app bundle.
-    @Published private(set) var baseURL: URL?
-    /// When true the file's unrendered source text is shown instead of the
-    /// rendered document. Per-window view mode, reset whenever a different
-    /// file is loaded into this window.
-    @Published private(set) var showRaw = false
-
-    private(set) var currentURL: URL?
-
-    /// The file this window has committed to showing. Set the moment a file is
-    /// claimed — `load` runs a run-loop turn later, and without this marker a
-    /// second file arriving in that gap would find the document still "empty"
-    /// and land in the same window, leaving another window blank.
-    private(set) var claimedURL: URL?
-
-    /// Set when this document's window closes. AppKit discards its launch
-    /// window the moment it learns a document is on the way, so a file
-    /// arriving right then would otherwise be handed to a window that is on
-    /// its way out — which resurrects it as a window SwiftUI has already
-    /// stopped updating, while SwiftUI's replacement window sits empty. A
-    /// detached document takes no more files.
-    private(set) var isDetached = false
-
-    /// True when this window has no file and none on the way.
-    var isEmpty: Bool { currentURL == nil && claimedURL == nil }
-
-    /// True when this window can still be given a file to show.
-    var canClaimFile: Bool { isEmpty && !isDetached }
-
-    func detach() { isDetached = true }
-
-    private var pollTimer: Timer?
-    private var lastModified: Date?
-
-    /// Reserve this window for `url` ahead of the actual load.
-    func claim(_ url: URL) { claimedURL = url }
-
-    init() {
-        self.html = ""
-    }
-
-    /// Window title format: `.../parent2/parent1/filename.ext`. Shows just
-    /// enough path context to disambiguate files with the same name across
-    /// different directories without consuming the entire title bar.
-    private static func displayTitle(for url: URL) -> String {
-        let parts = url.pathComponents.filter { $0 != "/" }
-        guard parts.count >= 3 else {
-            return "/" + parts.joined(separator: "/")
-        }
-        return ".../" + parts.suffix(3).joined(separator: "/")
-    }
-
-    /// Shows an NSOpenPanel and returns the selected URL, or nil if cancelled.
-    /// Shared by instance `openPanel()` (loads into this window) and the
-    /// no-window path in GlanceCommands (routes URL to a newly opened window).
-    static func showOpenPanel() -> URL? {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        let exts = ["md", "markdown", "mdown", "mkd", "mkdn", "txt", "csv", "tsv", "json"]
-        let types = exts.compactMap { UTType(filenameExtension: $0) }
-        // `.sourceCode` is the umbrella UTType for every code/script file the
-        // system knows about, so it surfaces .py / .swift / .rs / etc. without
-        // having to enumerate them by extension.
-        panel.allowedContentTypes = types + [.plainText, .text, .sourceCode]
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url
-    }
-
-    func openPanel() {
-        if let url = MarkdownDocument.showOpenPanel() {
-            load(url)
-        }
-    }
-
-    func load(_ url: URL) {
-        claimedURL = url
-        // A new file starts in the normal rendered view, whatever the
-        // previous document in this window was showing.
-        if url != currentURL { showRaw = false }
-        currentURL = url
-        baseURL = url.deletingLastPathComponent()
-        baseTitle = Self.displayTitle(for: url)
-        refreshTitle()
-        // Keep the URL index in sync so WindowManager can find this window.
-        WindowManager.shared.updateURL(url, for: self)
-        reload()
-        watch(url)
-    }
-
-    func openInEditor() {
-        guard let url = currentURL else { return }
-        if let editorApp = ConfigStore.shared.editorApp(for: url) {
-            NSWorkspace.shared.open(
-                [url],
-                withApplicationAt: editorApp,
-                configuration: NSWorkspace.OpenConfiguration()
-            )
-        } else {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    /// Present an app picker and open the current file with the selected
-    /// app. Triggered by the ⌥-alternate "Open with…" context-menu item.
-    /// The picked app is persisted in the config as the editor for this
-    /// file's extension, so subsequent "Open in Editor" uses it.
-    func openInChooser() {
-        guard let url = currentURL else { return }
-        let panel = NSOpenPanel()
-        panel.title = "Choose an app to open this file"
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let app = panel.url else { return }
-        let ext = url.pathExtension
-        if !ext.isEmpty {
-            ConfigStore.shared.setEditor(appPath: app.path, forExtension: ext)
-        }
-        NSWorkspace.shared.open(
-            [url],
-            withApplicationAt: app,
-            configuration: NSWorkspace.OpenConfiguration()
-        )
-    }
-
-    func copyPath() {
-        guard let url = currentURL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.path, forType: .string)
-    }
-
-    func revealInFinder() {
-        guard let url = currentURL else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
-
-    /// Flip between the rendered document and its raw source text.
-    func toggleRaw() {
-        guard currentURL != nil else { return }
-        showRaw.toggle()
-        refreshTitle()
-        reload()
-    }
-
-    private func refreshTitle() {
-        title = showRaw ? "\(baseTitle) [raw]" : baseTitle
-    }
-
-    func reload() {
-        guard let url = currentURL,
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return }
-        if showRaw {
-            html = RawRenderer.render(text)
-        } else if JsonRenderer.isJsonFile(url) {
-            html = JsonRenderer.render(text)
-        } else if CsvRenderer.isCsvFile(url) {
-            html = CsvRenderer.render(text, url: url)
-        } else if CodeRenderer.isCodeFile(url) {
-            html = CodeRenderer.render(text, language: CodeRenderer.language(for: url))
-        } else {
-            html = MarkdownRenderer.render(text)
-        }
-    }
-
-    private func watch(_ url: URL) {
-        pollTimer?.invalidate()
-        lastModified = modificationDate(of: url)
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            self?.checkForChanges()
-        }
-    }
-
-    private func checkForChanges() {
-        guard let url = currentURL,
-              let modified = modificationDate(of: url),
-              modified != lastModified else { return }
-        lastModified = modified
-        reload()
-    }
-
-    private func modificationDate(of url: URL) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 }

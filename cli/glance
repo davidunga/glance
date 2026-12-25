@@ -1,0 +1,53 @@
+#!/bin/bash
+# The command-line entry point. install-cli.sh links to this file inside the
+# app bundle.
+#
+# The app is sandboxed, so it can only read files it is handed. `open` hands
+# them over for viewing; for --render the shell opens the file and passes it
+# on stdin. Neither needs a sandbox exception.
+set -euo pipefail
+
+self="$0"
+while [ -L "$self" ]; do
+    target="$(readlink "$self")"
+    case "$target" in
+        /*) self="$target" ;;
+        *)  self="$(dirname "$self")/$target" ;;
+    esac
+done
+app="$(cd "$(dirname "$self")/../../.." && pwd -P)"
+exe="$app/Contents/MacOS/glance"
+
+fail() { echo "error: $1" >&2; exit "${2:-1}"; }
+
+check() {
+    [ -e "$1" ] || fail "no such file: $1"
+    [ -f "$1" ] || fail "not a regular file: $1"
+    [ -r "$1" ] || fail "cannot read: $1"
+}
+
+case "${1:-}" in
+    --render)
+        [ $# -eq 2 ] && [ -n "$2" ] || fail "--render takes one file" 2
+        [ "$2" = "-" ] && exec "$exe" --render -
+        check "$2"
+        exec "$exe" --render - "$(basename -- "$2")" < "$2"
+        ;;
+    -h|--help|--version)
+        exec "$exe" "$1"
+        ;;
+    --) shift ;;
+    -*) fail "unknown option: $1" 2 ;;
+esac
+
+[ $# -gt 0 ] || exec open -a "$app"
+
+files=()
+for f in "$@"; do
+    check "$f"
+    case "$f" in
+        /*) files+=("$f") ;;
+        *)  files+=("$PWD/$f") ;;
+    esac
+done
+exec open -a "$app" "${files[@]}"

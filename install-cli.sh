@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_BIN="/Applications/Glance.app/Contents/MacOS/glance"
+APP_BIN="/Applications/Glance.app/Contents/Resources/bin/glance"
 LINK_NAME="glance"
 
 # 1. Verify the app is installed
