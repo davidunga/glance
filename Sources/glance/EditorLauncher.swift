@@ -96,7 +96,7 @@ enum EditorLauncher {
     }
 
     private static func isViewer(_ app: URL) -> Bool {
-        if OpenQueue.identity(app) == OpenQueue.identity(Bundle.main.bundleURL) { return true }
+        if Documents.identity(app) == Documents.identity(Bundle.main.bundleURL) { return true }
         guard let id = Bundle(url: app)?.bundleIdentifier else { return false }
         return id == Bundle.main.bundleIdentifier
     }

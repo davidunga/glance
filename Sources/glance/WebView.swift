@@ -32,7 +32,7 @@ final class GlanceWebView: WKWebView {
     /// where it was opened.
     private var document: MarkdownDocument? {
         guard let window else { return nil }
-        return WindowManager.shared.document(for: window)
+        return Documents.shared.entry(for: window)?.document
     }
 
     private var windowAppearanceObservation: NSKeyValueObservation?
@@ -155,12 +155,11 @@ struct WebView: NSViewRepresentable {
     let page: RenderedPage
     let document: MarkdownDocument
     let style: PageStyle
-    /// `nil` for the System theme. When non-nil we pin WKWebView's appearance
-    /// so `prefers-color-scheme` resolves to the user's choice. When nil the
-    /// view tracks its window's `effectiveAppearance` via KVO (see
-    /// `GlanceWebView`), so OS / in-app theme changes propagate live.
-    let themeOverride: ColorScheme?
+    /// Nil for the System theme, where the view tracks its window's
+    /// `effectiveAppearance` instead (see `GlanceWebView`).
+    let forcedAppearance: NSAppearance.Name?
     let findController: FindController
+    let onReady: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(document: document) }
 
@@ -176,14 +175,8 @@ struct WebView: NSViewRepresentable {
         context.coordinator.bind(findController: findController)
         webView.observeWindowAppearance()
 
-        // Theme: Light/Dark pin the appearance, System (nil) lets GlanceWebView
-        // mirror its window's effectiveAppearance via KVO.
-        switch themeOverride {
-        case .light: webView.forcedAppearance = .aqua
-        case .dark:  webView.forcedAppearance = .darkAqua
-        case .none:  webView.forcedAppearance = nil
-        @unknown default: webView.forcedAppearance = nil
-        }
+        webView.forcedAppearance = forcedAppearance
+        context.coordinator.onReady = onReady
         context.coordinator.show(page, style: style)
     }
 
@@ -203,6 +196,7 @@ struct WebView: NSViewRepresentable {
         /// its successor has started loading.
         private var previousPage: RenderedPage?
 
+        var onReady: () -> Void = {}
         private weak var findController: FindController?
         private var observers: [NSObjectProtocol] = []
 
@@ -354,6 +348,7 @@ struct WebView: NSViewRepresentable {
                 guard let self, case .success(let done) = result, done as? Bool == true,
                       self.page?.id == page.id else { return }
                 self.settledPage = page.id
+                if page.fileURL != nil { self.onReady() }
             }
         }
 

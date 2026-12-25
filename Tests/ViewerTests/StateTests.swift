@@ -98,23 +98,6 @@ import Testing
     }
 }
 
-@Suite struct Queueing {
-    let a = URL(fileURLWithPath: "/x/a.md"), b = URL(fileURLWithPath: "/x/b.md")
-
-    @Test func deduplicatesAcrossEveryStage() {
-        var q = OpenQueue()
-        #expect(q.enqueue([a, a, URL(fileURLWithPath: "/x/y/../a.md"), b]) { _ in false } == 2)
-        #expect(q.assignPending() == 2)
-        #expect(q.enqueue([a, b]) { _ in false } == 0)
-        #expect(q.popPending() == nil)
-        #expect(q.popForNewWindow() == a)
-        #expect(q.enqueue([a]) { $0 == a } == 0)
-        #expect(q.enqueue([a]) { _ in false } == 1)
-        #expect(q.popForNewWindow() == b)
-        #expect(q.popForNewWindow() == a)
-    }
-}
-
 @Suite struct Scrolling {
     @Test func remembersTopAndStaysBounded() throws {
         let box = try Sandbox()
@@ -170,7 +153,7 @@ import Testing
     }
 }
 
-@MainActor @Suite struct Documents {
+@MainActor @Suite struct SingleDocument {
     /// Reader whose results the test controls, with an optional delay.
     final class Fake {
         let lock = NSLock()
@@ -187,93 +170,63 @@ import Testing
             })
         }
     }
-    let a = URL(fileURLWithPath: "/t/A/a.md"), b = URL(fileURLWithPath: "/t/B/b.md")
+    let a = URL(fileURLWithPath: "/t/A/a.md")
 
     private func make() throws -> (Fake, MarkdownDocument, Sandbox) {
         let fake = Fake(), box = try Sandbox()
-        fake.set("a.md", .success("alpha")); fake.set("b.md", .success("beta"))
-        return (fake, MarkdownDocument(reader: fake.reader, access: FolderAccess(defaults: box.defaults)), box)
+        fake.set("a.md", .success("alpha"))
+        return (fake, MarkdownDocument(url: a, reader: fake.reader, access: FolderAccess(defaults: box.defaults)), box)
     }
 
-    @Test func failedOpenLeavesThePreviousFileWhole() async throws {
-        let (fake, doc, _) = try make()
-        doc.load(a)
-        #expect(await eventually { doc.page.html.contains("alpha") })
-        let id = doc.page.id
-        fake.set("b.md", .failure(.notText))
-        doc.load(b)
-        #expect(await eventually { doc.notice != nil })
-        #expect(doc.page.id == id && doc.currentURL == a && doc.claimedURL == a && doc.title.hasSuffix("a.md"))
-        fake.set("b.md", .success("beta"))
-        doc.retry()
-        #expect(await eventually { doc.page.html.contains("beta") })
-        #expect(doc.title.hasSuffix("b.md") && doc.notice == nil && doc.page.fileURL == b)
-        doc.detach()
-    }
-
-    @Test func failedOpenReleasesAnEmptyWindow() async throws {
+    @Test func failedOpenIsReported() async throws {
         let (fake, doc, _) = try make()
         fake.set("a.md", .failure(.missing))
-        doc.load(a)
-        #expect(!doc.canClaimFile)
-        #expect(await eventually { doc.notice != nil })
-        #expect(doc.canClaimFile && !doc.isSurplus && doc.title == "Vu")
-    }
-
-    @Test func aSlowLoadCannotReplaceALaterOne() async throws {
-        let (fake, doc, _) = try make()
-        fake.delays["a.md"] = 0.3
-        doc.load(a)
-        doc.load(b)
-        #expect(await eventually { doc.page.html.contains("beta") })
-        try await Task.sleep(nanoseconds: 500_000_000)
-        #expect(doc.page.html.contains("beta") && doc.currentURL == b && doc.title.hasSuffix("b.md"))
-        doc.detach()
+        var result: DocumentError??
+        doc.open { result = .some($0) }
+        #expect(await eventually { result != nil })
+        #expect(result == .some(.missing) && !doc.isPolling && doc.page.fileURL == nil)
     }
 
     @Test func refreshFailureMarksStaleThenRecovers() async throws {
         let (fake, doc, _) = try make()
-        doc.load(a)
+        doc.open { _ in }
         #expect(await eventually { doc.page.html.contains("alpha") })
         doc.toggleRaw()
         #expect(await eventually { doc.showRaw })
         fake.set("a.md", .failure(.missing))
         #expect(await eventually { doc.isStale })
-        #expect(doc.page.html.contains("alpha") && doc.title.hasSuffix("[not current]") && doc.notice != nil)
+        #expect(doc.page.html.contains("alpha") && doc.title.hasSuffix("[not current]"))
         fake.set("a.md", .success("alpha two"))
         #expect(await eventually { doc.page.html.contains("alpha two") })
-        #expect(!doc.isStale && doc.notice == nil && doc.showRaw)
-        doc.load(b)
-        #expect(await eventually { doc.currentURL == b })
-        #expect(!doc.showRaw)
-        doc.detach()
+        #expect(!doc.isStale && doc.showRaw)
+        doc.close()
         #expect(!doc.isPolling)
     }
 
     @Test func rawToggledDuringARefreshWins() async throws {
         let (fake, doc, _) = try make()
-        doc.load(a)
-        #expect(await eventually { doc.currentURL == a })
+        doc.open { _ in }
+        #expect(await eventually { doc.isPolling })
         fake.set("a.md", .success("**new**"))
         fake.delays["a.md"] = 0.2
         doc.reload()
         doc.toggleRaw()
         #expect(await eventually { doc.showRaw && doc.page.html.contains("**new**") })
-        doc.detach()
+        doc.close()
     }
 
     @Test func atomicReplacementAndRapidSavesOnDisk() async throws {
         let box = try Sandbox()
         let url = try box.write("f.md", "v0")
-        let doc = MarkdownDocument(access: FolderAccess(defaults: box.defaults))
-        doc.load(url)
+        let doc = MarkdownDocument(url: url, access: FolderAccess(defaults: box.defaults))
+        doc.open { _ in }
         #expect(await eventually { doc.page.html.contains("v0") })
         for i in 1...20 { try Data("v\(i) same length".utf8).write(to: url, options: .atomic) }
         try FileManager.default.removeItem(at: url)
         try box.write("f.md", "final")
         #expect(await eventually { doc.page.html.contains("final") })
         #expect(!doc.isStale)
-        doc.detach()
+        doc.close()
     }
 
     @Test func readerRejectsWhatIsNotText() throws {

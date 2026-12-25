@@ -31,6 +31,12 @@ Packaged builds, when available, are on the [releases page](https://github.com/d
 
 Vu is the new name of Glance. It keeps the same bundle identifier, so your settings, editor choices and scroll positions carry over. Glance's own updater can't install Vu: quit Glance, install Vu as above, and remove `Glance.app` once you're happy. If you go back, Glance still reads the same settings.
 
+## Documents and windows
+
+Each window is one document, and each document has at most one window: opening a file that's already open brings its window forward. Open files from Finder, the Dock icon, the command line or a link.
+
+Vu starts where you left off, with the documents that were open when you quit. If there were none, it asks for a file. Closing the last window quits.
+
 ## Command line
 
 ```sh
