@@ -3,7 +3,7 @@ import Markdown
 
 enum MarkdownRenderer {
     static func render(_ source: String, images: ImageResolver = PassthroughImages()) -> String {
-        let document = Document(parsing: source, options: [.parseBlockDirectives])
+        let document = Document(parsing: source)
         var visitor = HTMLVisitor(images: images)
         return visitor.visit(document)
     }

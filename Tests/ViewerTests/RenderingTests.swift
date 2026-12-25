@@ -48,6 +48,10 @@ private func md(_ s: String) -> String { MarkdownRenderer.render(s) }
         #expect(!md("![x](javascript:alert(1))").contains("<img"))
     }
 
+    @Test func linesStartingWithAtSurvive() {
+        #expect(md("@someone please check\n\nafter").contains("@someone please check"))
+    }
+
     @Test func combiningMarkCannotHideATag() {
         #expect(!HTML.escape("<\u{0301}script>").unicodeScalars.contains("<"))
     }
