@@ -27,7 +27,7 @@ struct DocumentNotice: Equatable {
 /// one step — text, path, title, page and watch state together — or not at
 /// all, so the window never shows one file's text under another's name.
 final class MarkdownDocument: ObservableObject {
-    private static let appTitle = "Glance"
+    private static let appTitle = "Vu"
 
     @Published private(set) var page = RenderedPage.empty()
     /// What the title bar shows: the path, plus a marker when this window is

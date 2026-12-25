@@ -1,7 +1,7 @@
 import Foundation
 import JavaScriptCore
 import Testing
-@testable import glance
+@testable import vu
 
 private func md(_ s: String) -> String { MarkdownRenderer.render(s) }
 
@@ -159,7 +159,7 @@ private func md(_ s: String) -> String { MarkdownRenderer.render(s) }
 
 @Suite struct CommandLineTests {
     private func run(_ args: String..., stdin: String = "") -> CLI.Result? {
-        CLI.handle(["glance"] + args, stdin: { Data(stdin.utf8) })
+        CLI.handle(["vu"] + args, stdin: { Data(stdin.utf8) })
     }
 
     @Test func rendering() throws {

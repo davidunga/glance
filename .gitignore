@@ -1,11 +1,10 @@
 # Build output
 .build/
+Vu.app/
+Vu.app.zip
+# Left over from builds before the rename
 Glance.app/
-glance.iconset/
 AppIcon.icns
-AppIcon-*.icns
-AppIcon-*.iconset/
-AppIcon-*-preview.png
 
 # Xcode / SwiftPM
 *.xcodeproj/

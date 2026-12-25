@@ -144,8 +144,11 @@ private struct NoticeBar<Buttons: View>: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle")
-            Text(text).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 12)
+            // No fixed size: that would make the window grow to fit the text.
+            Text(text)
+                .lineLimit(2)
+                .help(text)
+                .frame(maxWidth: .infinity, alignment: .leading)
             buttons
         }
         .font(.callout)

@@ -1,7 +1,7 @@
 import AppKit
 import Testing
 import WebKit
-@testable import glance
+@testable import vu
 
 /// A real web view driven through the real coordinator.
 @MainActor @Suite(.serialized) struct Pages {
@@ -125,6 +125,21 @@ import WebKit
         let pdf = try await view.pdf()
         #expect(pdf.starts(with: Data("%PDF".utf8)))
         doc.detach()
+    }
+
+    /// A new window starts on a blank page and gets its file moments later,
+    /// often before the blank one has finished loading.
+    @Test func aPageShownDuringAnotherLoadStillAppears() async throws {
+        let access = access
+        func page(_ text: String) -> RenderedPage {
+            RenderedPage(html: "<p>\(text)</p>", fileURL: nil, resources: DocumentResources(directory: nil, access: access))
+        }
+        coordinator.show(.empty(), style: style)
+        coordinator.show(page("first"), style: style)
+        let last = page("last")
+        coordinator.show(last, style: style)
+        #expect(await eventually(4) { coordinator.settledPage == last.id })
+        #expect(try await js("document.body.innerText.trim()") as? String == "last")
     }
 
     @Test func messagesAreValidated() {

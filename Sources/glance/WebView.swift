@@ -202,7 +202,6 @@ struct WebView: NSViewRepresentable {
         /// The page being replaced: its parting scroll offset arrives after
         /// its successor has started loading.
         private var previousPage: RenderedPage?
-        private var startingLoad = false
 
         private weak var findController: FindController?
         private var observers: [NSObjectProtocol] = []
@@ -239,7 +238,6 @@ struct WebView: NSViewRepresentable {
             guard let webView, let page, let style else { return }
             settledPage = nil
             images.resources = page.resources
-            startingLoad = true
             // No base URL: the page has no location of its own, and every
             // link and image is resolved natively.
             webView.loadHTMLString(PageShell.html(for: page, style: style), baseURL: nil)
@@ -331,15 +329,15 @@ struct WebView: NSViewRepresentable {
 
         // MARK: - Navigation
 
-        /// The only navigation there is: the page we just asked for.
+        /// The only navigation there is: a page handed to `loadHTMLString`.
+        /// Links are reported by script and never get here, and anything a
+        /// document might bring about has some other address.
         func webView(_ webView: WKWebView,
                      decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            let ours = startingLoad
-                && navigationAction.navigationType == .other
+            let ours = navigationAction.navigationType == .other
                 && navigationAction.targetFrame?.isMainFrame == true
                 && navigationAction.request.url?.absoluteString == "about:blank"
-            if ours { startingLoad = false }
             decisionHandler(ours ? .allow : .cancel)
         }
 

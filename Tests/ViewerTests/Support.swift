@@ -1,5 +1,5 @@
 import Foundation
-@testable import glance
+@testable import vu
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()

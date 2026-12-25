@@ -1,61 +1,61 @@
 <h1 align="center">
-  <img src="docs/icon.png" width="96" alt="glance icon"><br>
-  Glance
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/icon-dark.png">
+    <img src="docs/icon.png" width="96" alt="Vu icon">
+  </picture><br>
+  Vu
 </h1>
 
 <p align="center">
-  A (markdown|code|csv) viewer that doesn't get in your way.  
+  Vu opens text, Markdown, code, JSON, CSV and TSV on macOS. It refreshes when the file changes.
 </p>
 
 <p align="center">
-  <img src="docs/screenshot-both.png" alt="screenshots">
+  <img src="docs/screenshot-both.png" alt="A Markdown document in Vu, in light and dark appearance">
 </p>
 
 ## Install
 
-**[Download the latest release](https://github.com/davidunga/glance/releases/latest)** — unzip and drag to `/Applications`.
-
-Or build from source:
+Build from source (Swift 6 toolchain, macOS 13+):
 
 ```sh
 ./build.sh
-open Glance.app
+rm -rf /Applications/Vu.app && ditto Vu.app /Applications/Vu.app
 ```
 
-The script fetches highlight.js into `Sources/glance/Resources/`, builds with SwiftPM, assembles a `.app` bundle, and signs it with the entitlements in `glance.entitlements`. Requires Swift 5.9+ and macOS 13+.
+`build.sh` checks the bundled highlight.js files, builds with SwiftPM, assembles `Vu.app` and signs it ad hoc with `vu.entitlements`. `./test.sh` runs the tests.
 
-Then install:
+Packaged builds, when available, are on the [releases page](https://github.com/davidunga/glance/releases).
+
+### Coming from Glance
+
+Vu is the new name of Glance. It keeps the same bundle identifier, so your settings, editor choices and scroll positions carry over. Glance's own updater can't install Vu: quit Glance, install Vu as above, and remove `Glance.app` once you're happy. If you go back, Glance still reads the same settings.
+
+## Command line
 
 ```sh
-cp -R Glance.app /Applications/
+vu file.md                 # open files in the viewer
+vu --render file.md        # print rendered HTML to stdout
+open -a Vu file.md         # without installing the command
 ```
 
-## CLI
+Install the `vu` command with `./install-cli.sh`. It links into `~/.local/bin`, never replaces something it didn't create, and tells you if that directory isn't on your `PATH`.
 
 ```sh
-open -a Glance file.md         # open a file in the GUI
-glance --render file.md        # print rendered HTML to stdout
+./install-cli.sh --glance-alias   # also repoint an old `glance` link at Vu
+./install-cli.sh --uninstall      # remove the links
 ```
 
-**Install the `glance` command** so you can call it directly from the terminal:
+## What documents can do
 
-1. Download `Glance.app.zip` and `install-cli.sh` from the [latest release](https://github.com/davidunga/glance/releases/latest).
-2. Unzip and move `Glance.app` to `/Applications`.
-3. Run the installer:
-
-```sh
-chmod +x install-cli.sh
-./install-cli.sh
-```
-
-The script symlinks `glance` into `~/.local/bin` (if on PATH) or `/usr/local/bin`, and tells you what to do if neither is on PATH yet.
+Documents are shown, not run. Scripts and remote images never load, and HTML inside Markdown is limited to simple formatting. Local images appear once you allow their folder; **Vu ▸ Forget Allowed Folders** takes that back. Links open only when clicked: web links in your browser, text files in Vu.
 
 ---
 
 ## Built on
 
 - [swift-markdown](https://github.com/apple/swift-markdown) for parsing
-- [highlight.js](https://highlightjs.org) for code
+- [highlight.js](https://highlightjs.org) for code (bundled, BSD 3-Clause)
 
 ## License
 

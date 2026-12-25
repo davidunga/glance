@@ -9,9 +9,9 @@ enum CLI {
     }
 
     static let usage = """
-    usage: glance [file ...]          open files in the viewer
-           glance --render <file>     print rendered HTML to stdout
-           glance --version
+    usage: vu [file ...]          open files in the viewer
+           vu --render <file>     print rendered HTML to stdout
+           vu --version
 
     """
 

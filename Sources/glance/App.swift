@@ -89,7 +89,7 @@ enum WindowOpener {
 
 // MARK: - App delegate
 
-/// Every window Glance shows is created here, deliberately.
+/// Every window Vu shows is created here, deliberately.
 ///
 /// AppKit will otherwise conjure an "untitled" window of its own whenever the
 /// app is launched or activated without a document (`kAEOpenApplication`) —
@@ -99,7 +99,7 @@ enum WindowOpener {
 /// refuses those, and this class opens windows itself instead:
 ///
 ///   - one window per queued URL, and
-///   - exactly one empty window when Glance is launched with nothing to show.
+///   - exactly one empty window when Vu is launched with nothing to show.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// File URLs waiting to be absorbed by a document window.
     /// Populated by `applicationWillFinishLaunching` (CLI args) and
@@ -381,8 +381,16 @@ struct GlanceCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
-        CommandGroup(after: .appInfo) {
-            // Sits right below "About Glance" in the application menu.
+        CommandGroup(replacing: .appInfo) {
+            Button("About Vu") {
+                let centered = NSMutableParagraphStyle()
+                centered.alignment = .center
+                NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(
+                    string: "Document viewer\nunga",
+                    attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                                 .foregroundColor: NSColor.secondaryLabelColor,
+                                 .paragraphStyle: centered])])
+            }
             Button("View Releases…") {
                 NSWorkspace.shared.open(URL(string: "https://github.com/davidunga/glance/releases")!)
             }
@@ -602,11 +610,11 @@ final class WindowManager: ObservableObject {
         return true
     }
 
-    /// Put a small Glance icon left of the title, the way a document window
+    /// Put a small Vu icon left of the title, the way a document window
     /// shows its file's proxy icon. `representedURL` is what creates the icon
     /// button at all — without it AppKit draws no icon and there is nothing to
-    /// set an image on — and the image is then swapped for Glance's own, so a
-    /// window reads as a Glance document rather than as whatever icon the file
+    /// set an image on — and the image is then swapped for Vu's own, so a
+    /// window reads as a Vu document rather than as whatever icon the file
     /// type happens to carry. A window with no file gets no icon.
     private func applyTitleIcon(to window: NSWindow, url: URL?) {
         guard window.representedURL != url else { return }

@@ -2,8 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "glance",
+    name: "vu",
     platforms: [.macOS(.v13)],
+    products: [
+        .executable(name: "vu", targets: ["vu"]),
+    ],
     dependencies: [
         // A reviewed revision, not a branch, so a build can't change by itself.
         .package(url: "https://github.com/apple/swift-markdown.git",
@@ -11,19 +14,20 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "glance",
+            name: "vu",
             dependencies: [
                 .product(name: "Markdown", package: "swift-markdown"),
             ],
+            path: "Sources/glance",
             // Highlight.js assets are copied straight into Contents/Resources/
-            // by build.sh and loaded via Bundle.main at runtime — see WebView.swift.
+            // by build.sh and loaded via Bundle.main at runtime — see PageShell.swift.
             exclude: [
                 "Resources",
             ]
         ),
         .testTarget(
             name: "ViewerTests",
-            dependencies: ["glance"]
+            dependencies: ["vu"]
         ),
     ]
 )

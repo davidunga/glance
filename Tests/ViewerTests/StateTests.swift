@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import Testing
-@testable import glance
+@testable import vu
 
 @Suite struct Settings {
     private func store(_ box: Sandbox) -> ConfigStore {
@@ -217,7 +217,7 @@ import Testing
         doc.load(a)
         #expect(!doc.canClaimFile)
         #expect(await eventually { doc.notice != nil })
-        #expect(doc.canClaimFile && !doc.isSurplus && doc.title == "Glance")
+        #expect(doc.canClaimFile && !doc.isSurplus && doc.title == "Vu")
     }
 
     @Test func aSlowLoadCannotReplaceALaterOne() async throws {

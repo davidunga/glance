@@ -16,7 +16,7 @@ while [ -L "$self" ]; do
     esac
 done
 app="$(cd "$(dirname "$self")/../../.." && pwd -P)"
-exe="$app/Contents/MacOS/glance"
+exe="$app/Contents/MacOS/vu"
 
 fail() { echo "error: $1" >&2; exit "${2:-1}"; }
 

@@ -19,3 +19,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh
+      - run: bash check-bundle.sh Vu.app
