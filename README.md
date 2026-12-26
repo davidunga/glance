@@ -1,10 +1,8 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/icon-dark.png">
-    <img src="docs/icon.png" width="96" alt="Vu icon">
-  </picture><br>
-  Vu
-</h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/header-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/header-light.svg">
+  <img alt="Vu — Document viewer for macOS, by unga" src="docs/header-light.svg">
+</picture>
 
 <p align="center">
   Vu opens text, Markdown, code, JSON, CSV and TSV on macOS. It refreshes when the file changes.
