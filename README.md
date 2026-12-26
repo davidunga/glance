@@ -5,62 +5,39 @@
 </picture>
 
 <p align="center">
-  Vu opens text, Markdown, code, JSON, CSV and TSV on macOS. It refreshes when the file changes.
+  Text, Markdown, Code, CSV, & more.
 </p>
 
 <p align="center">
   <img src="docs/screenshot-both.png" alt="A Markdown document in Vu, in light and dark appearance">
 </p>
 
+- One window per document, refreshed when the file changes.
+- Reopens what you had open last time.
+- Documents can't run scripts or load anything from the web. Local images appear once you allow their folder.
+
 ## Install
 
-Build from source (Swift 6 toolchain, macOS 13+):
+Requires macOS 13+ and Swift 6.
 
 ```sh
 ./build.sh
 rm -rf /Applications/Vu.app && ditto Vu.app /Applications/Vu.app
 ```
 
-`build.sh` checks the bundled highlight.js files, builds with SwiftPM, assembles `Vu.app` and signs it ad hoc with `vu.entitlements`. `./test.sh` runs the tests.
-
 Packaged builds, when available, are on the [releases page](https://github.com/davidunga/glance/releases).
 
-### Coming from Glance
-
-Vu is the new name of Glance. It keeps the same bundle identifier, so your settings, editor choices and scroll positions carry over. Glance's own updater can't install Vu: quit Glance, install Vu as above, and remove `Glance.app` once you're happy. If you go back, Glance still reads the same settings.
-
-## Documents and windows
-
-Each window is one document, and each document has at most one window: opening a file that's already open brings its window forward. Open files from Finder, the Dock icon, the command line or a link.
-
-Vu starts where you left off, with the documents that were open when you quit. If there were none, it asks for a file. Closing the last window quits.
+**Coming from Glance?** Vu is its new name, and your settings carry over. Glance can't update itself to Vu: quit it, install Vu, then delete `Glance.app`.
 
 ## Command line
 
 ```sh
-vu file.md                 # open files in the viewer
-vu --render file.md        # print rendered HTML to stdout
-open -a Vu file.md         # without installing the command
+./install-cli.sh           # adds `vu` to ~/.local/bin (--uninstall removes it)
+
+vu file.md                 # open
+vu --render file.md        # print as HTML
 ```
 
-Install the `vu` command with `./install-cli.sh`. It links into `~/.local/bin`, never replaces something it didn't create, and tells you if that directory isn't on your `PATH`.
+## Credits
 
-```sh
-./install-cli.sh --glance-alias   # also repoint an old `glance` link at Vu
-./install-cli.sh --uninstall      # remove the links
-```
-
-## What documents can do
-
-Documents are shown, not run. Scripts and remote images never load, and HTML inside Markdown is limited to simple formatting. Local images appear once you allow their folder; **Vu ▸ Forget Allowed Folders** takes that back. Links open only when clicked: web links in your browser, text files in Vu.
-
----
-
-## Built on
-
-- [swift-markdown](https://github.com/apple/swift-markdown) for parsing
-- [highlight.js](https://highlightjs.org) for code (bundled, BSD 3-Clause)
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+[swift-markdown](https://github.com/apple/swift-markdown) and [highlight.js](https://highlightjs.org). [MIT license](LICENSE).
