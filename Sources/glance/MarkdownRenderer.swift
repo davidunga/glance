@@ -2,9 +2,9 @@ import Foundation
 import Markdown
 
 enum MarkdownRenderer {
-    static func render(_ source: String) -> String {
-        let document = Document(parsing: source, options: [.parseBlockDirectives])
-        var visitor = HTMLVisitor()
+    static func render(_ source: String, images: ImageResolver = PassthroughImages()) -> String {
+        let document = Document(parsing: source)
+        var visitor = HTMLVisitor(images: images)
         return visitor.visit(document)
     }
 }
@@ -31,24 +31,30 @@ enum RawRenderer {
         }
         pre.glance-raw code { font-size: 0.92em; }
         </style>
-        <pre class="glance-raw"><code class="no-highlight">\(escapeHTML(source))</code></pre>
+        <pre class="glance-raw"><code class="no-highlight">\(HTML.escape(source))</code></pre>
         """
     }
 }
 
-/// Shared HTML text escaper for the non-markdown renderers.
-private func escapeHTML(_ s: String) -> String {
-    var out = ""
-    out.reserveCapacity(s.count)
-    for c in s {
-        switch c {
-        case "&": out += "&amp;"
-        case "<": out += "&lt;"
-        case ">": out += "&gt;"
-        default:  out.append(c)
+/// A .txt file is shown as typed: every character, space and line break.
+/// Unlike raw view, long lines wrap.
+enum PlainTextRenderer {
+    static func render(_ source: String) -> String {
+        """
+        <style>
+        main { margin: 24px auto !important; }
+        pre.glance-text {
+            margin: 0;
+            padding: 0;
+            background: transparent;
+            border-radius: 0;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
         }
+        </style>
+        <pre class="glance-text"><code class="no-highlight">\(HTML.escape(source))</code></pre>
+        """
     }
-    return out
 }
 
 // MARK: - JSON
@@ -69,7 +75,7 @@ enum JsonRenderer {
         } else {
             pretty = source
         }
-        let escaped = escapeHTML(pretty)
+        let escaped = HTML.escape(pretty)
         return """
         <style>
         main {
@@ -100,9 +106,10 @@ enum CsvRenderer {
     }
 
     static func render(_ source: String, url: URL) -> String {
-        let separator: Character = url.pathExtension.lowercased() == "tsv" ? "\t" : ","
+        let separator: Unicode.Scalar = url.pathExtension.lowercased() == "tsv" ? "\t" : ","
         let rows = parse(source, separator: separator)
-        guard let header = rows.first, !header.isEmpty else { return "<p>Empty file.</p>" }
+        guard let header = rows.first else { return "<p>Empty file.</p>" }
+        let columns = rows.map(\.count).max() ?? 0
         let body = rows.dropFirst()
 
         var html = """
@@ -114,7 +121,7 @@ enum CsvRenderer {
         }
         table.csv { width: 100%; }
         table.csv th, table.csv td {
-            white-space: nowrap;
+            white-space: pre;
             max-width: 400px;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -122,84 +129,70 @@ enum CsvRenderer {
         </style>
         <table class="csv"><thead><tr>
         """
-        for cell in header {
-            html += "<th>\(escapeHTML(cell))</th>"
+        func cells(_ row: [String], _ tag: String) -> String {
+            // Pad short rows, header included, to a rectangle.
+            (row + Array(repeating: "", count: columns - row.count))
+                .map { "<\(tag)>\(HTML.escape($0))</\(tag)>" }.joined()
         }
-        html += "</tr></thead><tbody>"
-        for row in body {
-            html += "<tr>"
-            for (i, cell) in row.enumerated() {
-                // Pad short rows to match header width
-                let _ = i  // suppress warning
-                html += "<td>\(escapeHTML(cell))</td>"
-            }
-            // Fill missing columns
-            if row.count < header.count {
-                for _ in row.count..<header.count {
-                    html += "<td></td>"
-                }
-            }
-            html += "</tr>"
-        }
+        html += cells(header, "th") + "</tr></thead><tbody>"
+        for row in body { html += "<tr>\(cells(row, "td"))</tr>" }
         html += "</tbody></table>"
         return html
     }
 
-    /// Minimal RFC-4180 CSV parser that handles quoted fields.
-    private static func parse(_ source: String, separator: Character) -> [[String]] {
+    /// Minimal RFC-4180 parser. Works on scalars because Swift treats CRLF as
+    /// a single Character, equal to neither CR nor LF.
+    ///
+    /// Records end at CRLF, LF or CR outside quotes. A completely blank line
+    /// is skipped; a line of empty fields (`,,` or `""`) is a record. A quote
+    /// only opens a quoted field at the field's start.
+    static func parse(_ source: String, separator: Unicode.Scalar) -> [[String]] {
         var rows: [[String]] = []
         var row: [String] = []
-        var field = ""
+        var field = String.UnicodeScalarView()
         var inQuotes = false
-        var i = source.startIndex
+        var wasQuoted = false
+        let s = source.unicodeScalars
+        var i = s.startIndex
 
-        while i < source.endIndex {
-            let c = source[i]
+        func endRecord() {
+            if !row.isEmpty || !field.isEmpty || wasQuoted {
+                row.append(String(field))
+                rows.append(row)
+            }
+            row = []
+            field = .init()
+            wasQuoted = false
+        }
+
+        while i < s.endIndex {
+            let c = s[i]
+            let next = s.index(after: i)
+            i = next
             if inQuotes {
-                if c == "\"" {
-                    let next = source.index(after: i)
-                    if next < source.endIndex, source[next] == "\"" {
-                        field.append("\"")
-                        i = source.index(after: next)
-                    } else {
-                        inQuotes = false
-                        i = source.index(after: i)
-                    }
-                } else {
+                if c != "\"" {
                     field.append(c)
-                    i = source.index(after: i)
-                }
-            } else if c == "\"" {
-                inQuotes = true
-                i = source.index(after: i)
-            } else if c == separator {
-                row.append(field)
-                field = ""
-                i = source.index(after: i)
-            } else if c == "\r" || c == "\n" {
-                row.append(field)
-                field = ""
-                if !row.allSatisfy({ $0.isEmpty }) || rows.isEmpty {
-                    rows.append(row)
-                }
-                row = []
-                // Handle \r\n
-                let next = source.index(after: i)
-                if c == "\r", next < source.endIndex, source[next] == "\n" {
-                    i = source.index(after: next)
+                } else if next < s.endIndex, s[next] == "\"" {
+                    field.append(c)
+                    i = s.index(after: next)
                 } else {
-                    i = source.index(after: i)
+                    inQuotes = false
                 }
+            } else if c == "\"", field.isEmpty, !wasQuoted {
+                inQuotes = true
+                wasQuoted = true
+            } else if c == separator {
+                row.append(String(field))
+                field = .init()
+                wasQuoted = false
+            } else if c == "\r" || c == "\n" {
+                if c == "\r", next < s.endIndex, s[next] == "\n" { i = s.index(after: next) }
+                endRecord()
             } else {
                 field.append(c)
-                i = source.index(after: i)
             }
         }
-        // Last field
-        if !field.isEmpty || !row.isEmpty {
-            row.append(field)
-            rows.append(row)
-        }
+        endRecord()
         return rows
     }
 }
@@ -233,7 +226,7 @@ enum CodeRenderer {
         } else {
             cls = "no-highlight"
         }
-        let escaped = escapeHTML(source)
+        let escaped = HTML.escape(source)
         // The page's `main` element is a 720px column tuned for prose. Code
         // files want the full width, so override it with a tiny inline style
         // scoped to this page only.
@@ -334,6 +327,29 @@ enum CodeRenderer {
 private struct HTMLVisitor: MarkupVisitor {
     typealias Result = String
 
+    let images: ImageResolver
+    private var usedAnchors = Set<String>()
+
+    init(images: ImageResolver) { self.images = images }
+
+    /// GitHub-style heading anchor: lowercase, letters and digits of any
+    /// script, spaces to hyphens, repeats numbered in order.
+    private mutating func anchor(for title: String) -> String {
+        var slug = ""
+        for c in title.lowercased() {
+            if c.isLetter || c.isNumber || c == "-" || c == "_" { slug.append(c) }
+            else if c == " " { slug.append("-") }
+        }
+        if slug.isEmpty { slug = "section" }
+        var candidate = slug
+        var n = 0
+        while !usedAnchors.insert(candidate).inserted {
+            n += 1
+            candidate = "\(slug)-\(n)"
+        }
+        return candidate
+    }
+
     mutating func defaultVisit(_ markup: Markup) -> String {
         markup.children.map { visit($0) }.joined()
     }
@@ -344,7 +360,7 @@ private struct HTMLVisitor: MarkupVisitor {
 
     mutating func visitHeading(_ heading: Heading) -> String {
         let inner = heading.children.map { visit($0) }.joined()
-        return "<h\(heading.level)>\(inner)</h\(heading.level)>\n"
+        return "<h\(heading.level) id=\"\(HTML.escape(anchor(for: heading.plainText)))\">\(inner)</h\(heading.level)>\n"
     }
 
     mutating func visitParagraph(_ paragraph: Paragraph) -> String {
@@ -352,7 +368,7 @@ private struct HTMLVisitor: MarkupVisitor {
     }
 
     mutating func visitText(_ text: Text) -> String {
-        Self.escape(text.string)
+        HTML.escape(text.string)
     }
 
     mutating func visitEmphasis(_ emphasis: Emphasis) -> String {
@@ -368,25 +384,24 @@ private struct HTMLVisitor: MarkupVisitor {
     }
 
     mutating func visitLink(_ link: Link) -> String {
-        let dest = link.destination ?? "#"
         let inner = link.children.map { visit($0) }.joined()
-        return "<a href=\"\(Self.escapeAttr(dest))\">\(inner)</a>"
+        guard let open = HTML.link(link.destination ?? "#", title: link.title) else {
+            return "<span class=\"glance-badlink\" title=\"Link not allowed\">\(inner)</span>"
+        }
+        return open + inner + "</a>"
     }
 
     mutating func visitImage(_ image: Image) -> String {
-        let src = image.source ?? ""
-        let alt = image.children.map { visit($0) }.joined()
-        let title = image.title.map { " title=\"\(Self.escapeAttr($0))\"" } ?? ""
-        return "<img src=\"\(Self.escapeAttr(src))\" alt=\"\(alt)\"\(title)>"
+        HTML.image(source: image.source ?? "", alt: image.plainText, title: image.title, images: images)
     }
 
     mutating func visitInlineCode(_ inlineCode: InlineCode) -> String {
-        "<code>\(Self.escape(inlineCode.code))</code>"
+        "<code>\(HTML.escape(inlineCode.code))</code>"
     }
 
     mutating func visitCodeBlock(_ codeBlock: CodeBlock) -> String {
-        let lang = codeBlock.language.map { " class=\"language-\(Self.escapeAttr($0))\"" } ?? ""
-        return "<pre><code\(lang)>\(Self.escape(codeBlock.code))</code></pre>\n"
+        let lang = codeBlock.language.map { " class=\"language-\(HTML.escape($0))\"" } ?? ""
+        return "<pre><code\(lang)>\(HTML.escape(codeBlock.code))</code></pre>\n"
     }
 
     mutating func visitBlockQuote(_ blockQuote: BlockQuote) -> String {
@@ -424,11 +439,11 @@ private struct HTMLVisitor: MarkupVisitor {
     }
 
     mutating func visitHTMLBlock(_ html: HTMLBlock) -> String {
-        html.rawHTML
+        HTMLSanitizer.sanitize(html.rawHTML, images: images)
     }
 
     mutating func visitInlineHTML(_ inlineHTML: InlineHTML) -> String {
-        inlineHTML.rawHTML
+        HTMLSanitizer.sanitize(inlineHTML.rawHTML, images: images)
     }
 
     mutating func visitTable(_ table: Table) -> String {
@@ -455,25 +470,5 @@ private struct HTMLVisitor: MarkupVisitor {
         let tag = (tableCell.parent is Table.Head) ? "th" : "td"
         let inner = tableCell.children.map { visit($0) }.joined()
         return "<\(tag)>\(inner)</\(tag)>"
-    }
-
-    // MARK: - Escaping
-
-    static func escape(_ s: String) -> String {
-        var out = ""
-        out.reserveCapacity(s.count)
-        for c in s {
-            switch c {
-            case "&": out += "&amp;"
-            case "<": out += "&lt;"
-            case ">": out += "&gt;"
-            default:  out.append(c)
-            }
-        }
-        return out
-    }
-
-    static func escapeAttr(_ s: String) -> String {
-        escape(s).replacingOccurrences(of: "\"", with: "&quot;")
     }
 }

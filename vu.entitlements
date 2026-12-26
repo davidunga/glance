@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <!--
+        Files opened by the user, folders they allow images from, and the
+        PDF they choose to export. There is no other file access.
+    -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+    <!-- Remembers allowed image folders between launches. -->
+    <key>com.apple.security.files.bookmarks.app-scope</key>
+    <true/>
+    <key>com.apple.security.print</key>
+    <true/>
+    <!--
+        WKWebView's WebContent process needs network.client to initialize
+        XPC connections to system services (pasteboard, etc.) — without this,
+        the renderbox precondition fails and the view shows blank content,
+        even when loading purely local HTML. The page itself can't use it:
+        its content security policy allows no remote loads.
+    -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+</dict>
+</plist>

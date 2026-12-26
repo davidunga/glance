@@ -1,117 +1,70 @@
 import SwiftUI
-import UniformTypeIdentifiers
-import AppKit
 
+/// What a document's window contains.
 struct ContentView: View {
-    let fontSize: Double
-    let fontFamily: FontFamily
-    let pageWidth: PageWidth
-    /// `nil` means the user picked the "System" theme. Forwarded to the
-    /// WebView so it can drop its explicit `appearance` and inherit from the
-    /// window — that way OS / window appearance changes propagate live.
-    let themeOverride: ColorScheme?
-
-    // Each window owns its own document. Sharing one @StateObject at the App
-    // level means every window in the WindowGroup renders the same content.
-    @StateObject private var document = MarkdownDocument()
-    @StateObject private var find = FindController()
-
-    /// Ensures the one-shot initialization in `onAppear` runs at most once
-    /// per window, even if SwiftUI re-fires onAppear on view re-appearance.
-    /// Without this, a second onAppear could consume a URL from the pending
-    /// queue that was meant for a different (yet-to-be-created) window.
-    @State private var didInitializeOnce = false
+    @ObservedObject var document: MarkdownDocument
+    @ObservedObject var find: FindController
+    @ObservedObject var config: ConfigStore
+    /// Called when the page has rendered and is ready to be seen.
+    let onReady: () -> Void
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            WebView(html: document.html,
-                    baseURL: document.baseURL,
-                    fileURL: document.currentURL,
-                    fontSize: fontSize,
-                    fontFamily: fontFamily,
-                    pageWidth: pageWidth,
-                    themeOverride: themeOverride,
-                    findController: find)
-                .frame(minWidth: 640, minHeight: 480)
+        VStack(spacing: 0) {
+            if let problem = config.problem {
+                NoticeBar(text: problem.message) {
+                    Button("Reveal") { config.revealInFinder() }
+                    Button("Retry") { config.retry() }
+                }
+            }
+            if let reason = document.staleReason {
+                NoticeBar(text: "Showing the last version that could be read. \(reason)") {
+                    Button("Retry") { document.reload() }
+                }
+            }
+            ZStack(alignment: .topTrailing) {
+                WebView(page: document.page,
+                        document: document,
+                        style: PageStyle(fontSize: config.fontSize,
+                                         fontFamily: config.fontFamily,
+                                         pageWidth: config.pageWidth),
+                        forcedAppearance: config.theme.appearanceName,
+                        findController: find,
+                        onReady: onReady)
+                    .frame(minWidth: 640, minHeight: 480)
 
-            if find.isVisible {
-                FindBar(controller: find)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                if find.isVisible {
+                    FindBar(controller: find)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
         }
         .animation(.easeOut(duration: 0.12), value: find.isVisible)
-        .navigationTitle(document.title)
-        .focusedSceneValue(\.document, document)
-        .focusedSceneValue(\.findController, find)
-        .background(WindowAccessor(configure: configureWindow))
-        .onAppear {
-            guard !didInitializeOnce else { return }
-            didInitializeOnce = true
-            AppDelegate.windowsAppeared += 1
-            // Claim the file this window was opened for, if there is one. A
-            // window with nothing queued stays blank — no prompt, no landing
-            // page. It fills in via ⌘O, a drop, or a file from Finder.
-            //
-            // The `currentURL` check matters: SwiftUI rebuilds this view when
-            // it swaps the window out from under it mid-launch, and a rebuilt
-            // view must not grab a second file on top of the one it shows.
-            guard document.canClaimFile else { return }
-            guard let url = AppDelegate.popURLForNewWindow() else { return }
-            document.claim(url)
-            DispatchQueue.main.async { document.load(url) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .glanceURLsQueued)) { _ in
-            drainQueuedURLs()
-        }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                if let url = url {
-                    DispatchQueue.main.async {
-                        let canonical = url.standardizedFileURL
-                        // Drop happened on this window deliberately — keep it
-                        // around even if the file is already shown elsewhere.
-                        if !WindowManager.shared.focusExistingWindow(for: canonical) {
-                            document.load(canonical)
-                        }
-                    }
-                }
-            }
-            return true
-        }
     }
+}
 
-    /// Files have been queued. An empty window takes exactly one of them;
-    /// anything left over is the AppDelegate's problem — it opens a window per
-    /// remaining file. Windows never spawn windows, so no two of them can
-    /// claim the same file and leave a blank one behind.
-    private func drainQueuedURLs() {
-        claimUnassignedFile()
-    }
+// MARK: - Notices
 
-    /// Runs whenever SwiftUI attaches or updates this window.
-    ///
-    /// `register` is idempotent — only the first call per window does real
-    /// work; the manager pins tabbingMode = .disallowed and isRestorable =
-    /// false so each window stays standalone and fresh launches don't
-    /// resurrect the previous session.
-    ///
-    /// The late pull matters as much: `onAppear` may have run before the file
-    /// was queued, and the queue notification may have arrived while SwiftUI
-    /// was swapping this window out from under the view. This closure runs on
-    /// every update, so it is the one signal that reliably outlives that
-    /// churn.
-    private func configureWindow(_ window: NSWindow) {
-        WindowManager.shared.register(window: window, document: document)
-        claimUnassignedFile()
-    }
+/// A strip above the document for something the user should know about.
+private struct NoticeBar<Buttons: View>: View {
+    let text: String
+    @ViewBuilder let buttons: Buttons
 
-    /// Take one file that has no window of its own yet, if this window is
-    /// empty and there is one waiting.
-    private func claimUnassignedFile() {
-        guard document.canClaimFile, let url = AppDelegate.popUnassignedURL() else { return }
-        document.claim(url)
-        DispatchQueue.main.async { document.load(url) }
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle")
+            // No fixed size: that would make the window grow to fit the text.
+            Text(text)
+                .lineLimit(2)
+                .help(text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            buttons
+        }
+        .font(.callout)
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 
@@ -222,69 +175,5 @@ private struct FindBar: View {
         .onChange(of: controller.focusRequest) { _ in
             focused = true
         }
-    }
-}
-
-// MARK: - Window accessor
-
-/// Invisible bridge that hands the hosting NSWindow back to SwiftUI so we can
-/// configure AppKit-only knobs (tabbing mode, identifier, etc.) on it.
-private struct WindowAccessor: NSViewRepresentable {
-    let configure: (NSWindow) -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NotifyingView(onMoveToWindow: configure)
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        if let window = nsView.window {
-            configure(window)
-        }
-    }
-}
-
-/// Custom NSView that fires `onMoveToWindow` as soon as it gets attached to
-/// an NSWindow. `viewDidMoveToWindow` runs SYNCHRONOUSLY on the main thread
-/// the moment AppKit wires the view into a window — earlier than any
-/// DispatchQueue.main.async-based approach can observe, so the window is in
-/// `WindowManager`'s tables before anything asks it what is on screen.
-private final class NotifyingView: NSView {
-    let onMoveToWindow: (NSWindow) -> Void
-
-    init(onMoveToWindow: @escaping (NSWindow) -> Void) {
-        self.onMoveToWindow = onMoveToWindow
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) { fatalError("unused") }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let window = self.window {
-            onMoveToWindow(window)
-        }
-    }
-}
-
-// MARK: - Focused-value plumbing
-
-private struct DocumentFocusKey: FocusedValueKey {
-    typealias Value = MarkdownDocument
-}
-
-private struct FindControllerFocusKey: FocusedValueKey {
-    typealias Value = FindController
-}
-
-extension FocusedValues {
-    var document: MarkdownDocument? {
-        get { self[DocumentFocusKey.self] }
-        set { self[DocumentFocusKey.self] = newValue }
-    }
-
-    var findController: FindController? {
-        get { self[FindControllerFocusKey.self] }
-        set { self[FindControllerFocusKey.self] = newValue }
     }
 }

@@ -10,20 +10,35 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+
+      - name: Tag matches the app version
+        run: |
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "tag $GITHUB_REF_NAME != v$version" >&2; exit 1; }
+
+      - name: Test
+        run: ./test.sh
 
       - name: Build
         run: ./build.sh
 
-      - name: Zip app bundle
-        run: ditto -c -k --keepParent Glance.app Glance.app.zip
+      - name: Check bundle
+        run: bash check-bundle.sh Vu.app
 
-      - name: Create release
+      - name: Zip app bundle
+        run: ditto -c -k --keepParent Vu.app Vu.app.zip
+
+      # A draft, never a public release: this build is only ad-hoc signed.
+      # Publishing needs Developer ID signing, notarization and a stapled
+      # ticket, then `check-bundle.sh --release` on the final archive.
+      - name: Create draft release
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: |
-            Glance.app.zip
+            Vu.app.zip
             install-cli.sh
           generate_release_notes: true
