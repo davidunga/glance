@@ -12,10 +12,6 @@
   <img src="docs/screenshot-both.png" alt="A Markdown document in Vu, in light and dark appearance">
 </p>
 
-- One window per document, refreshed when the file changes.
-- Reopens what you had open last time.
-- Documents can't run scripts or load anything from the web. Local images appear once you allow their folder.
-
 ## Install
 
 Requires macOS 13+ and Swift 6.

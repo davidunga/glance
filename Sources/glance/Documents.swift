@@ -42,13 +42,17 @@ final class Documents: NSObject, NSWindowDelegate {
     private let session: SessionStore
     private let reader: DocumentReader
     private let config: ConfigStore
+    private let noteRecent: (URL) -> Void
     private let quit: () -> Void
 
     init(session: SessionStore = SessionStore(defaults: .standard), reader: DocumentReader = .disk,
-         config: ConfigStore = .shared, quit: @escaping () -> Void = { NSApp.terminate(nil) }) {
+         config: ConfigStore = .shared,
+         noteRecent: @escaping (URL) -> Void = { NSDocumentController.shared.noteNewRecentDocumentURL($0) },
+         quit: @escaping () -> Void = { NSApp.terminate(nil) }) {
         self.session = session
         self.reader = reader
         self.config = config
+        self.noteRecent = noteRecent
         self.quit = quit
     }
 
@@ -73,6 +77,7 @@ final class Documents: NSObject, NSWindowDelegate {
             if item == nil {
                 entry.rank = nextRank
                 entry.isRestored = false
+                if entry.window != nil { noteRecent(entry.document.url) }
                 focus(entry)
             }
             return
@@ -83,7 +88,9 @@ final class Documents: NSObject, NSWindowDelegate {
         entries.append(entry)
         entry.document.open { [weak self, weak entry] error in
             guard let self, let entry, self.entries.contains(where: { $0 === entry }) else { return }
-            if let error { self.failed(entry, error) } else { self.makeWindow(for: entry) }
+            if let error { self.failed(entry, error); return }
+            if !entry.isRestored { self.noteRecent(entry.document.url) }
+            self.makeWindow(for: entry)
         }
     }
 
@@ -116,10 +123,17 @@ final class Documents: NSObject, NSWindowDelegate {
         }
     }
 
-    /// With no document there is no window, so ask for one. Cancelling leaves
-    /// nothing to do, and the app quits as it does after its last window.
+    /// With no document there is no window, so ask for one.
     func showDialogIfNothingIsOpen() {
-        guard entries.isEmpty, panel == nil, !isQuitting else { return }
+        if entries.isEmpty { showDialog() }
+    }
+
+    /// Ask for files to open, each in its own window. Cancelling with nothing
+    /// open leaves nothing to do, so the app quits as it does after its last
+    /// window.
+    func showDialog() {
+        guard !isQuitting else { return }
+        if let panel { panel.makeKeyAndOrderFront(nil); return }
         let panel = MarkdownDocument.makeOpenPanel()
         panel.allowsMultipleSelection = true
         self.panel = panel

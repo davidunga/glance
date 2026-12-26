@@ -14,10 +14,10 @@ import Testing
         b = try box.write("b.md", "beta")
     }
 
-    private func make(quit: @escaping () -> Void = {}) -> Documents {
+    private func make(noteRecent: @escaping (URL) -> Void = { _ in }, quit: @escaping () -> Void = {}) -> Documents {
         Documents(session: SessionStore(defaults: box.defaults),
                   config: ConfigStore(configURL: box.dir.appendingPathComponent("config.json"), defaults: box.defaults),
-                  quit: quit)
+                  noteRecent: noteRecent, quit: quit)
     }
     private func names(_ d: Documents) -> [String] { d.entries.map(\.document.url.lastPathComponent).sorted() }
     private func allShown(_ d: Documents) -> Bool { d.entries.allSatisfy { $0.window?.isVisible == true } }
@@ -39,6 +39,25 @@ import Testing
         d.open([a])
         #expect(d.entries.count == 2 && d.entries[0].window === window && window.frame == frame)
         finish(d)
+    }
+
+    @Test func recentsAreWhatTheUserOpened() async throws {
+        var noted: [String] = []
+        let first = make(noteRecent: { noted.append($0.lastPathComponent) })
+        first.open([a, b])
+        #expect(await eventually { allShown(first) })
+        #expect(noted.sorted() == ["a.md", "b.md"])
+        first.open([a])
+        #expect(noted.last == "a.md" && noted.count == 3)
+        finish(first)
+        // Reopening the session isn't the user opening files.
+        let second = make(noteRecent: { noted.append($0.lastPathComponent) })
+        second.restoreSession()
+        #expect(await eventually { second.entries.count == 2 && allShown(second) })
+        #expect(noted.count == 3)
+        finish(second)
+        #expect(MainMenu.recentTitles([URL(fileURLWithPath: "/x/A/n.md"), URL(fileURLWithPath: "/x/B/n.md"), a])
+                == ["n.md — A", "n.md — B", "a.md"])
     }
 
     @Test func aMinimizedWindowComesBack() async throws {

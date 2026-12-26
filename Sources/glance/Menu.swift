@@ -1,8 +1,8 @@
 import AppKit
 
-/// The menu bar and its commands. There is no Open or New: files come from
-/// Finder, the Dock icon, the command line or a link.
-final class MainMenu: NSObject, NSMenuItemValidation {
+/// The menu bar and its commands. There is no New: a window is always some
+/// file's.
+final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     private let config = ConfigStore.shared
     private var entry: Documents.Entry? { Documents.shared.front }
 
@@ -30,7 +30,11 @@ final class MainMenu: NSObject, NSMenuItemValidation {
             system("Show All", #selector(NSApplication.unhideAllApplications(_:))), .separator(),
             system("Quit Vu", #selector(NSApplication.terminate(_:)), "q"),
         ])
+        let recent = item("Open Recent")
+        recent.submenu = NSMenu(title: "Open Recent")
+        recent.submenu?.delegate = self
         _ = menu("File", [
+            item("Open…", #selector(open), "o"), recent, .separator(),
             system("Close", #selector(NSWindow.performClose(_:)), "w"), .separator(),
             item("Export as PDF…", #selector(exportPDF), "e", [.command, .shift]),
             item("Print…", #selector(printDocument), "p"),
@@ -91,12 +95,37 @@ final class MainMenu: NSObject, NSMenuItemValidation {
         return holder
     }
 
+    /// Fill in Open Recent. The system keeps the list, and with it the
+    /// sandbox's permission to read those files again.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let urls = NSDocumentController.shared.recentDocumentURLs
+        for (url, title) in zip(urls, Self.recentTitles(urls)) {
+            let choice = item(title, #selector(openRecent))
+            choice.representedObject = url
+            choice.toolTip = url.path
+            menu.addItem(choice)
+        }
+        if !urls.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(item("Clear Menu", #selector(clearRecent)))
+    }
+
+    /// File names, with the folder added where names repeat.
+    static func recentTitles(_ urls: [URL]) -> [String] {
+        let count = Dictionary(urls.map { ($0.lastPathComponent, 1) }, uniquingKeysWith: +)
+        return urls.map {
+            let name = $0.lastPathComponent
+            return count[name]! > 1 ? "\(name) — \($0.deletingLastPathComponent().lastPathComponent)" : name
+        }
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let value = item.representedObject as? String
         switch item.action {
         case #selector(setTheme): item.state = value == config.theme.rawValue ? .on : .off
         case #selector(setFont):  item.state = value == config.fontFamily.rawValue ? .on : .off
         case #selector(setWidth): item.state = value == config.pageWidth.rawValue ? .on : .off
+        case #selector(clearRecent): return !NSDocumentController.shared.recentDocumentURLs.isEmpty
         case #selector(forgetFolders): return !FolderAccess.shared.isEmpty
         case #selector(exportPDF), #selector(printDocument), #selector(reload),
              #selector(find), #selector(findNext), #selector(findPrevious):
@@ -122,6 +151,12 @@ final class MainMenu: NSObject, NSMenuItemValidation {
     }
     @objc private func revealConfig()  { config.revealInFinder() }
     @objc private func forgetFolders() { FolderAccess.shared.revokeAll() }
+
+    @objc private func open()        { Documents.shared.showDialog() }
+    @objc private func clearRecent() { NSDocumentController.shared.clearRecentDocuments(nil) }
+    @objc private func openRecent(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL { Documents.shared.open([url]) }
+    }
 
     @objc private func exportPDF()     { NotificationCenter.default.post(name: .glanceExportPDF, object: nil) }
     @objc private func printDocument() { NotificationCenter.default.post(name: .glancePrint, object: nil) }
